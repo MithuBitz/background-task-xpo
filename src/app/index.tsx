@@ -1,35 +1,43 @@
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { Alert, FlatList, Pressable, StyleSheet, View } from "react-native";
 
-import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
-import { useTheme } from "@/hooks/use-theme";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { useEffect, useState } from "react";
+import { ThemedView } from "@/components/themed-view";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { ThemedText } from "@/components/themed-text";
+import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
 
-const TASK_NAME = "sync-data-task";
 
-async function syncData() {
-  const response = await fetch("https://jsonplaceholder.typicode.com/posts", {
-    method: "GET",
-  });
 
-  const data = await response.json();
-  console.log("Fetch: ", data.length, "items");
+const PREFETCH_TASK = "prefetch-feed";
+const CACHE_KEY = "cached-feed";
 
-  return data.length;
+type Post = { id: number; title: string; body: string };
+
+async function prefetchFeed(): Promise<Post[]> {
+  const response = await fetch("https://jsonplaceholder.typicode.com/posts");
+
+  const feed = await response.json();
+
+  await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(feed));
+
+  console.log("Feed cached Successfully");
+
+  return feed;
 }
 
-TaskManager.defineTask(TASK_NAME, async () => {
+TaskManager.defineTask(PREFETCH_TASK, async () => {
   try {
-    console.log("Background task started..");
-    await syncData();
+    console.log("Background Fetch Started");
+
+    await prefetchFeed();
 
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch (error) {
-    console.log("Task Failed", error);
+    console.log(error);
 
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
@@ -37,37 +45,62 @@ TaskManager.defineTask(TASK_NAME, async () => {
 
 const HomeScreen = () => {
   const theme = useTheme();
+  const [feed, setFeed] = useState<Post[]>([]);
   const [registered, setRegistered] = useState(false);
   const [devResult, setDevResult] = useState<string | null>(null);
 
   useEffect(() => {
-    checkStatus();
+    loadCachedFeed();
+    checkTaskStatus();
   }, []);
 
-  async function checkStatus() {
-    const isRegister = await TaskManager.isTaskRegisteredAsync(TASK_NAME);
+  async function checkTaskStatus() {
+    const status = await TaskManager.isTaskRegisteredAsync(PREFETCH_TASK);
+    setRegistered(status);
+  }
 
-    setRegistered(isRegister);
+  async function loadCachedFeed() {
+    try {
+      const cached = await AsyncStorage.getItem(CACHE_KEY);
+
+      if (cached) {
+        setFeed(JSON.parse(cached));
+      }
+    } catch (error) {
+      console.log(error);
+    }
   }
 
   async function registerTask() {
     try {
-      await BackgroundTask.registerTaskAsync(TASK_NAME, {
+      await BackgroundTask.registerTaskAsync(PREFETCH_TASK, {
         minimumInterval: 15,
       });
-      Alert.alert("Success", "Background task registered.");
+
+      Alert.alert("Success", "Background prefetch task registered");
       setRegistered(true);
     } catch (error) {
-      console.log(error);
+      Alert.alert("Error", (error as Error).message);
+    }
+  }
+
+  async function unregisterTaskAsync() {
+    try {
+      await BackgroundTask.unregisterTaskAsync(PREFETCH_TASK);
+
+      Alert.alert("Removed", "Background task removed");
+      setRegistered(false);
+    } catch (error) {
       Alert.alert("Error", (error as Error).message);
     }
   }
 
   async function testInDev() {
     try {
-      const count = await syncData();
+      const posts = await prefetchFeed();
+      setFeed(posts);
       setDevResult(
-        `Synced ${count} items at ${new Date().toLocaleDateString()}`,
+        `Cached ${posts.length} posts at ${new Date().toLocaleTimeString()}`,
       );
       const triggered = await BackgroundTask.triggerTaskWorkerForTestingAsync();
       console.log("Native worker triggered: ", triggered);
@@ -78,85 +111,113 @@ const HomeScreen = () => {
 
   return (
     <ThemedView style={styles.screen}>
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <ThemedText type="subtitle" accessibilityRole="header">
-            Background sync
-          </ThemedText>
-          <ThemedText themeColor="textSecondary">
-            Fetches new data while the app is in the background.
-          </ThemedText>
-        </View>
+      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+        <FlatList
+          data={feed}
+          keyExtractor={(post) => String(post.id)}
+          contentContainerStyle={styles.list}
+          ListHeaderComponent={
+            <View style={styles.header}>
+              <View>
+                <ThemedText type="subtitle" accessibilityRole="header">
+                  Feed prefetch
+                </ThemedText>
+                <ThemedText themeColor="textSecondary">
+                  Downloads posts in the background so they are ready when you
+                  open the app.
+                </ThemedText>
+              </View>
 
-        <ThemedView type="backgroundElement" style={styles.card}>
-          <View style={styles.row}>
-            <ThemedText themeColor="textSecondary">Status</ThemedText>
-            <View style={styles.status}>
-              <View
-                style={[
-                  styles.dot,
-                  { backgroundColor: registered ? "#30A46C" : "#E5484D" },
-                ]}
-              />
-              <ThemedText>
-                {registered ? "Registered" : "Not registered"}
-              </ThemedText>
-            </View>
-          </View>
-          <View
-            style={[
-              styles.divider,
-              { backgroundColor: theme.backgroundSelected },
-            ]}
-          />
-          <View style={styles.row}>
-            <ThemedText themeColor="textSecondary">Minimum interval</ThemedText>
-            <ThemedText>15 min</ThemedText>
-          </View>
-        </ThemedView>
+              <ThemedView type="backgroundElement" style={styles.card}>
+                <View style={styles.row}>
+                  <ThemedText themeColor="textSecondary">Status</ThemedText>
+                  <View style={styles.status}>
+                    <View
+                      style={[
+                        styles.dot,
+                        { backgroundColor: registered ? "#30A46C" : "#E5484D" },
+                      ]}
+                    />
+                    <ThemedText>
+                      {registered ? "Registered" : "Not registered"}
+                    </ThemedText>
+                  </View>
+                </View>
+                <View style={styles.row}>
+                  <ThemedText themeColor="textSecondary">
+                    Cached posts
+                  </ThemedText>
+                  <ThemedText>{feed.length}</ThemedText>
+                </View>
+              </ThemedView>
 
-        <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={registerTask}
-            style={({ pressed }) => [
-              styles.button,
-              styles.primaryButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <ThemedText style={styles.primaryLabel}>
-              Register background task
-            </ThemedText>
-          </Pressable>
-          {__DEV__ ? (
-            <>
               <Pressable
                 accessibilityRole="button"
-                onPress={testInDev}
+                onPress={registered ? unregisterTaskAsync : registerTask}
                 style={({ pressed }) => [
                   styles.button,
-                  { backgroundColor: theme.backgroundElement },
+                  {
+                    backgroundColor: registered
+                      ? theme.backgroundElement
+                      : "#6E56CF",
+                  },
                   pressed && styles.pressed,
                 ]}
               >
-                <ThemedText style={styles.label}>
-                  Test task now (dev)
+                <ThemedText
+                  style={[styles.label, !registered && styles.primaryLabel]}
+                >
+                  {registered
+                    ? "Remove background task"
+                    : "Register background task"}
                 </ThemedText>
               </Pressable>
+
+              {__DEV__ ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={testInDev}
+                  style={({ pressed }) => [
+                    styles.button,
+                    { backgroundColor: theme.backgroundElement },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <ThemedText style={styles.label}>
+                    Test task now (dev)
+                  </ThemedText>
+                </Pressable>
+              ) : null}
               {devResult ? (
                 <ThemedText
                   type="small"
                   themeColor="textSecondary"
                   accessibilityLiveRegion="polite"
-                  style={styles.devResult}
+                  style={styles.centered}
                 >
                   {devResult}
                 </ThemedText>
               ) : null}
-            </>
-          ) : null}
-        </View>
+            </View>
+          }
+          ListEmptyComponent={
+            <ThemedText themeColor="textSecondary" style={styles.centered}>
+              No cached posts yet. They will appear here after the task runs.
+            </ThemedText>
+          }
+          renderItem={({ item }) => (
+            <ThemedView type="backgroundElement" style={styles.post}>
+              <ThemedText type="smallBold">{item.title}</ThemedText>
+              <ThemedText
+                type="small"
+                themeColor="textSecondary"
+                numberOfLines={2}
+              >
+                {item.body}
+              </ThemedText>
+            </ThemedView>
+          )}
+        />
       </SafeAreaView>
     </ThemedView>
   );
@@ -173,17 +234,21 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: MaxContentWidth,
     alignSelf: "center",
-    justifyContent: "center",
-    gap: Spacing.five,
+  },
+  list: {
+    gap: Spacing.two,
     paddingHorizontal: Spacing.four,
-    paddingBottom: BottomTabInset,
+    paddingTop: Spacing.four,
+    paddingBottom: BottomTabInset + Spacing.five,
   },
   header: {
-    gap: Spacing.one,
+    gap: Spacing.three,
+    paddingBottom: Spacing.three,
   },
   card: {
     borderRadius: 16,
-    paddingHorizontal: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.three,
   },
   row: {
     flexDirection: "row",
@@ -191,10 +256,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     columnGap: Spacing.three,
-    paddingVertical: Spacing.three,
-  },
-  divider: {
-    height: 1,
   },
   status: {
     flexDirection: "row",
@@ -206,9 +267,6 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
   },
-  actions: {
-    gap: Spacing.three,
-  },
   button: {
     minHeight: 52,
     alignItems: "center",
@@ -216,9 +274,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
-  },
-  primaryButton: {
-    backgroundColor: "#6E56CF",
   },
   pressed: {
     opacity: 0.7,
@@ -229,10 +284,13 @@ const styles = StyleSheet.create({
   },
   primaryLabel: {
     color: "#ffffff",
-    fontWeight: "600",
+  },
+  centered: {
     textAlign: "center",
   },
-  devResult: {
-    textAlign: "center",
+  post: {
+    borderRadius: 16,
+    padding: Spacing.three,
+    gap: Spacing.one,
   },
 });
