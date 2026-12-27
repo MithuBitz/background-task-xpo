@@ -1,103 +1,47 @@
-import { InfoRow } from "@/components/info-row";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { MaxContentWidth, Spacing } from "@/constants/theme";
 import * as Linking from "expo-linking";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import { useState } from "react";
+import { Button } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-export default function SelfLinkDemo() {
-  // 1) BUILD a deep link into this app
-  // -> expobackgroundanddeeplink://details/42?ref=notes
-  const url = Linking.createURL("details/42", {
-    queryParams: { ref: "notes" },
-  });
-  // 2) PARSE any incoming URL into pieces
-  const parsed = Linking.parse(url);
-  // parsed.scheme -> "expobackgroundanddeeplink"
-  // parsed.path -> "details/42"
-  // parsed.queryParams -> { ref: "notes" }
+export default function InAppBrowser() {
+  const [result, setResult] = useState<WebBrowser.WebBrowserResult | null>(
+    null,
+  );
+
+  const openInApp = async () => {
+    const result = await WebBrowser.openBrowserAsync("https://expo.dev", {
+      toolbarColor: "#208AEF",
+      controlsColor: "#FFFFFF",
+      enableBarCollapsing: true,
+    });
+    setResult(result);
+  };
+
+  const openMail = async () => {
+    const url =
+      "mailto:mibotechdeveloper@gmail.com?subject=Hello&body=Sent%20from%20my%20app";
+    try {
+      const canOpen = await Linking.canOpenURL(url);
+      console.log("Can Open: ", canOpen);
+
+      await Linking.openURL(url);
+    } catch (error) {
+      console.warn("No email client available");
+    }
+  };
+
   return (
-    <ThemedView style={styles.screen}>
-      <SafeAreaView style={styles.screen}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <View>
-            <ThemedText type="subtitle" accessibilityRole="header">
-              Deep link
-            </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              A link that opens a screen inside this app.
-            </ThemedText>
-          </View>
-
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <View style={styles.link}>
-              <ThemedText type="small" themeColor="textSecondary">
-                Built link
-              </ThemedText>
-              <ThemedText type="code" style={styles.url} selectable>
-                {url}
-              </ThemedText>
-            </View>
-            <ThemedView type="backgroundSelected" style={styles.divider} />
-            <InfoRow label="Path" value={parsed.path ?? "-"} />
-            <ThemedView type="backgroundSelected" style={styles.divider} />
-            <InfoRow
-              label="Query param 'ref'"
-              value={String(parsed.queryParams?.ref ?? "-")}
-            />
-          </ThemedView>
-
-          {/* Opening your own deep link re-enters the app at that route */}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => Linking.openURL(url)}
-            style={({ pressed }) => pressed && styles.pressed}
-          >
-            <ThemedView type="text" style={styles.button}>
-              <ThemedText themeColor="background">
-                Open this deep link
-              </ThemedText>
-            </ThemedView>
-          </Pressable>
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+    <SafeAreaView style={{ flex: 1 }}>
+      <ThemedView style={{ padding: 24, gap: 12 }}>
+        <Button title="Open page in-app" onPress={openInApp} />
+        <Button title="Open mail" onPress={openMail} />
+        <ThemedText>
+          {result ? JSON.stringify(result) : "Not opened yet"}
+        </ThemedText>
+      </ThemedView>
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-  },
-  content: {
-    width: "100%",
-    maxWidth: MaxContentWidth,
-    alignSelf: "center",
-    padding: Spacing.four,
-    gap: Spacing.four,
-  },
-  card: {
-    borderRadius: Spacing.three,
-    paddingHorizontal: Spacing.three,
-  },
-  link: {
-    gap: Spacing.one,
-    paddingVertical: Spacing.three,
-  },
-  url: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  divider: {
-    height: 1,
-  },
-  button: {
-    alignItems: "center",
-    padding: Spacing.three,
-    borderRadius: Spacing.three,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-});
